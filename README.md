@@ -39,6 +39,8 @@ control to any browser in your Wi-Fi.
   image, choose the palette, turn the whole display for landscape use, set the
   label outline
 - Fixed or automatic colour scale with a minimum span
+- **Temperatures in °C, °F or K** everywhere: image, colour bar, photos,
+  videos, browser view, CSV log
 
 ## Supported hardware
 
@@ -66,7 +68,7 @@ Download the APK from the
 [releases page](https://github.com/thezenox/thermaLab/releases) and install
 it. Android asks you to allow installing apps from this source.
 
-Or build it yourself, see [Building](#building).
+Or build it yourself, see [Development](docs/development.md#building).
 
 ## Using the app
 
@@ -135,11 +137,13 @@ A second row of buttons appears:
   your files, cloud storage or send it.
 
 Each file starts with comment lines (`#`) describing the log. Whenever
-measurement points are added or moved, a line lists their positions, followed
-by a fresh column header:
+measurement points are added or moved, or the temperature unit is changed, a
+line lists their positions, another names the unit, and a fresh column header
+follows. Column names end in the unit: `_C`, `_F` or `_K`.
 
 ```
 # points: P1=(120,80) P2=(40,150)
+# temperatures in degrees Celsius, empty = no value
 time,elapsed_s,hottest_C,coldest_C,centre_C,P1_C,P2_C
 2026-11-06 09:40:01,3.0,26.14,23.71,24.95,24.80,25.10
 ```
@@ -186,15 +190,18 @@ preview line shows the resulting name. The **?** button lists all placeholders:
 | `{date}` `{time}` `{datetime}` | `2026-11-06`, `14-30-05`, `2026-11-06_14-30-05` |
 | `{yyyy}` `{yy}` `{MM}` `{dd}` `{HH}` `{mm}` `{ss}` | date and time parts |
 | `{n}`, `{n:3}` | running number, optionally zero-padded (`007`) |
-| `{max}` `{min}` `{centre}` | temperatures, e.g. `41.2C` |
+| `{max}` `{min}` `{centre}` | temperatures with unit letter, e.g. `41.2C`, `106.2F` |
 | `{p1}` `{p2}` … | temperature of a measurement point |
 | `{palette}` | colour palette name |
 
 ### Settings
 
-- **Display**: fixed temperature scale (min/max) and minimum colour span
-  (keeps evenly warm scenes calm instead of showing sensor noise). Everything
-  else about the look is in the edit mode.
+- **Display**: temperature unit (°C, °F or K), fixed temperature scale
+  (min/max) and minimum colour span (keeps evenly warm scenes calm instead of
+  showing sensor noise), both set in the chosen unit. Everything else about
+  the look is in the edit mode. The unit also applies to the browser view,
+  the CSV log and the known temperature in *Diagnostics*; it can be switched
+  from the browser too.
 - **Shutter**: automatic shutter, lens shading correction, *Measure lens
   shading*
 - **Temperature log**: CSV logging and interval
@@ -236,163 +243,13 @@ compared to the scene, so very hot or cold scenes are corrected approximately.
 
 ## For developers
 
-### How the cameras work
-
-All supported cameras are USB Video Class devices. The app talks to them with
-its own copy of libuvc, not through Android's camera API. There are two
-protocol families.
-
-#### Xtherm (T2S+ and relatives)
-
-- **Raw frames:** after the command `0x8004` the camera streams 256×196 YUY2
-  frames whose bytes are really little-endian 16-bit words: 192 rows of 14-bit
-  sensor counts plus 4 rows of metadata (factory calibration constants
-  `cal00`…`cal05`, focal-plane and shutter temperature, emissivity, distance,
-  humidity, …). Converting the stream to RGB, as every webcam viewer does,
-  destroys this data.
-- **Commands** go through the standard UVC "Zoom, Absolute" control (camera
-  terminal selector `0x0B`), which the firmware uses as a register channel:
-
-  | Value | Meaning |
-  |---|---|
-  | `0x8000` | close the shutter (sent repeatedly it stays closed) |
-  | `0x8004` | raw 16-bit mode |
-  | `0x8020` / `0x8021` | range −20…120 °C / 120…450 °C |
-  | `0x80FF` | commit radiometric parameters |
-  | `(offset + i) << 8 \| byte` | write parameter bytes (emissivity, distance, …) |
-
-- **Temperatures** come from a radiometric model: the metadata feed a
-  Planck-style inversion with atmospheric transmission, evaluated into a
-  16384-entry table that maps every count to °C.
-- **V2 units** stream uncorrected counts. The app closes the shutter, averages a
-  reference frame and subtracts it. The closed-shutter level is anchored at the
-  count where the model returns the shutter temperature, and that temperature
-  is taken from the focal-plane sensor, because the V2 shutter register does
-  not track the real shutter.
-- **V1 or V2:** known USB IDs decide; otherwise the app measures the
-  pixel-to-pixel noise of the first frames. Uncorrected V2 frames show strong
-  stripes, frames a V1 camera has corrected itself do not.
-
-#### Tiny1-C (P2 Pro, TC001)
-
-- The camera offers a 256×384 YUY2 stream: the upper half is a ready-coloured
-  picture, the lower half holds 16-bit temperatures, T(°C) = raw / 64 − 273.15.
-- The module runs its own shutter calibration; the app has no command to
-  trigger it, so the Shutter button is disabled.
-- Commands are vendor control transfers (request `0x45` out, `0x44` in, value
-  `0x78`, the command address in wIndex), followed by polling until the module
-  reports ready. The app uses them to set emissivity and to switch the gain
-  (high gain = normal range, low gain = high-temperature range).
-
-#### Both
-
-- **Lens shading** is a degree-4 polynomial surface fitted to a uniform scene
-  and subtracted relative to the image centre.
-- Inside the app, temperatures from Tiny1-C cameras are stored as counts on a
-  linear scale (0.05 °C steps) so the same pipeline serves both families.
-
-### Project layout
-
-```
-lib/
-  t2s/        frame decoding, commands, temperature model, shutter and
-              lens shading correction (pure Dart, unit tested)
-  probe/      camera controller (connection, frame loop, settings, markers)
-              and the diagnostics screen
-  render/     palettes, geometry (rotation, mirror) and the scene painter
-              shared by screen, photo, video and stream
-  app/        main viewer, settings and scene assembly
-  capture/    photo, video, CSV logger, live stream server and remote control
-  overlay/    phone camera overlay (hidden, see below)
-assets/web/   the browser viewer (one HTML file, no external resources)
-android/      app module, H.264 encoder (VideoEncoder.kt)
-packages/flutter_ffi_uvc/  vendored libuvc plugin with raw frame access
-test/         unit tests
-```
-
-### Building
-
-Requirements: Flutter 3.50 or newer, Android SDK 36, NDK 27.0.12077973 and
-JDK 21 or newer (Android Studio 2026.2 bundles one, which Flutter uses). The
-Gradle wrapper fetches Gradle 9.5, the Android Gradle Plugin 9.3 and Kotlin
-2.4 on the first build.
-
-```bash
-flutter pub get
-flutter test
-flutter build apk --release --target-platform android-arm64
-```
-
-The app icon is generated by `tools/make_icon.py` (Python with numpy and
-Pillow) and turned into launcher icons with
-`dart run flutter_launcher_icons`.
-
-The APK is in `build/app/outputs/flutter-apk/app-release.apk`.
-
-### Release signing
-
-Without a keystore, release builds are signed with the debug key, which is
-fine for testing. For releases, create a key once (`keytool` comes with
-the JDK) and keep it, together with its passwords, safe and outside the
-repository: Android only installs updates signed with the same key.
-
-```bash
-keytool -genkeypair -v -keystore ~/keys/thermalab-release.jks -alias thermalab -keyalg RSA -keysize 4096 -validity 10000
-```
-
-Then create `android/key.properties` (ignored by git):
-
-```properties
-storeFile=C:/Users/you/keys/thermalab-release.jks
-storePassword=...
-keyAlias=thermalab
-keyPassword=...
-```
-
-`flutter build apk --release` picks it up automatically.
-
-### Debugging on the phone
-
-The phone's USB port is taken by the camera, so use wireless debugging
-(Android 11+): enable *Developer options → Wireless debugging*, then
-
-```bash
-adb pair PHONE_IP:PAIRING_PORT
-```
-
-```bash
-adb connect PHONE_IP:PORT
-```
-
-The app logs to logcat with the prefixes `[probe]`, `[capture]` and
-`[overlay]`; every 75 frames it prints a line with frame rate, sensor and
-shutter temperatures and the centre reading. *Diagnostics → Export* shares a
-raw frame, the shutter reference and a JSON report with all metadata.
-
-### Web viewer protocol
-
-The phone serves `assets/web/index.html` and a WebSocket at `/ws`.
-
-- **Phone → browser:** one binary message per frame:
-  `[uint32 LE header length][header JSON][pad to even][int16 LE grid]`. The
-  grid holds temperatures in 0.1 °C in sensor orientation, row-delta coded so
-  that WebSocket compression shrinks it well. The header carries scale,
-  markers, timestamp, settings, recording and CSV state, and the palette as a
-  colour table whenever it changes.
-- **Browser → phone:** JSON commands, `{"c": "ack"}` after each frame (flow
-  control, at most two frames in flight) and remote-control commands such as
-  `shutter`, `photo`, `record`, `csv`, `csvNew`, `add`, `move`, `remove` and
-  `set` (key/value display settings).
-- **HTTP:** `/csv` returns the current or last CSV log, `/csvdata?from=N` the
-  log rows from index N as JSON for the live table.
-
-### Camera overlay (hidden)
-
-An overlay of the phone's own camera (edges or blend, with automatic
-alignment) is implemented in `lib/overlay/` but switched off in
-`lib/overlay/overlay_feature.dart`: it costs too much performance, and one
-calibration only fits one distance, because the two cameras are about 10 cm
-apart and there is no depth information.
+- [Architecture](docs/architecture.md): code layout, data flow, where to
+  change things
+- [Development](docs/development.md): building, release signing, debugging
+  on the phone
+- [How the cameras work](docs/cameras.md): frame formats, commands,
+  temperature model
+- [Web viewer protocol](docs/web-protocol.md)
 
 ## Credits
 

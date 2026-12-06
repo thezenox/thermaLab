@@ -80,6 +80,10 @@ class SceneLayout {
   );
 }
 
+/// The enum value called [name], or [fallback] for unknown names.
+T enumByName<T extends Enum>(List<T> values, Object? name, T fallback) =>
+    values.where((T v) => v.name == name).firstOrNull ?? fallback;
+
 /// Snaps a dragged fraction to edges and centre when close.
 double snapFraction(double v, {double threshold = 0.04}) {
   for (final double target in const <double>[0, 0.5, 1]) {

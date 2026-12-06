@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../t2s/temperature_unit.dart';
 import 'geometry.dart';
 import 'palette.dart';
 import 'scene_layout.dart';
@@ -71,6 +72,7 @@ class SceneData {
     required this.palette,
     required this.scaleLow,
     required this.scaleHigh,
+    this.temperatureUnit = TemperatureUnit.celsius,
     required this.markers,
     required this.timestamp,
     this.highlightedMarker,
@@ -88,6 +90,11 @@ class SceneData {
   final Palette palette;
   final double scaleLow;
   final double scaleHigh;
+
+  /// Unit of all shown temperatures; [scaleLow], [scaleHigh] and the
+  /// marker temperatures are in °C and converted while drawing.
+  final TemperatureUnit temperatureUnit;
+
   final List<SceneMarker> markers;
   final DateTime timestamp;
 
@@ -117,6 +124,7 @@ class SceneData {
     palette: palette,
     scaleLow: scaleLow,
     scaleHigh: scaleHigh,
+    temperatureUnit: temperatureUnit,
     markers: markers,
     timestamp: timestamp,
     highlightedMarker: highlightedMarker,
@@ -283,8 +291,10 @@ TextPainter _text(String s, double fontSize, Color color,
   )..layout();
 }
 
-String formatTemp(double? t) =>
-    t == null || t.isNaN ? '--' : '${t.toStringAsFixed(1)}°';
+/// Marker label for [t] in °C, shown in [unit].
+String formatTemp(double? t, TemperatureUnit unit) => t == null || t.isNaN
+    ? '--'
+    : '${unit.fromCelsius(t).toStringAsFixed(1)}${unit.markSuffix}';
 
 void _paintMarker(
   Canvas canvas,
@@ -365,7 +375,7 @@ void _paintMarker(
     shape(stroke);
   }
 
-  final String text = formatTemp(m.temperature);
+  final String text = formatTemp(m.temperature, data.temperatureUnit);
   final TextPainter tp = _text(text, 12.5 * unit, color);
 
   // Keep the label inside the image.
@@ -417,11 +427,13 @@ _ScaleGeometry _scaleGeometry(Size size, SceneData data) {
   final double barH = math.min(size.height * 0.42, 170 * unit);
   // Labels: top, 3 intermediate, bottom.
   const int ticks = 5;
+  final TemperatureUnit tu = data.temperatureUnit;
+  final double high = tu.fromCelsius(data.scaleHigh);
+  final double low = tu.fromCelsius(data.scaleLow);
   final List<TextPainter> labels = <TextPainter>[
     for (int i = 0; i < ticks; i++)
       _text(
-        (data.scaleHigh - (data.scaleHigh - data.scaleLow) * i / (ticks - 1))
-            .toStringAsFixed(1),
+        (high - (high - low) * i / (ticks - 1)).toStringAsFixed(1),
         10.5 * unit,
         Colors.white,
         weight: FontWeight.w500,
@@ -429,7 +441,7 @@ _ScaleGeometry _scaleGeometry(Size size, SceneData data) {
   ];
   final double labelW = labels.map((TextPainter t) => t.width).reduce(math.max);
   final TextPainter unitLabel =
-      _text('°C', 10 * unit, Colors.white70, weight: FontWeight.w500);
+      _text(tu.symbol, 10 * unit, Colors.white70, weight: FontWeight.w500);
   final double plateW = labelW + 10 * unit + barW + 4 * unit;
   final double top = 6 * unit + unitLabel.height + 2 * unit;
   final double plateH = top + barH + 8 * unit;
