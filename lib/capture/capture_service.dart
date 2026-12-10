@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
+import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -14,7 +15,10 @@ import '../probe/probe_controller.dart';
 import '../render/palette.dart';
 import '../render/scene_painter.dart';
 import '../overlay/visible_camera.dart';
+import '../t2s/t2s_frame.dart' show T2sFrame, T2sMetadata;
+import '../t2s/temperature_model.dart' show MeasurementRange;
 import 'csv_logger.dart';
+import 'flir_fff.dart';
 import 'live_server.dart';
 
 const String kAlbum = 'thermaLab';
@@ -70,12 +74,24 @@ class CaptureService extends ChangeNotifier {
   /// Frames per second sent to browsers.
   int streamFps = 15;
 
+  /// Save photos as JPEG with the measured temperatures embedded in the FLIR
+  /// radiometric format (readable by e.g. SousVision and ExifTool).
+  bool radiometricJpeg = false;
+
   Future<void> _loadStreamPreferences() async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     remoteControl = prefs.getBool('remoteControl') ?? false;
     streamFps = prefs.getInt('streamFps') ?? 15;
+    radiometricJpeg = prefs.getBool('radiometricJpeg') ?? false;
     notifyListeners();
     if (prefs.getBool('streaming') ?? false) await setStreaming(true);
+  }
+
+  Future<void> setRadiometricJpeg(bool on) async {
+    radiometricJpeg = on;
+    notifyListeners();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('radiometricJpeg', on);
   }
 
   Future<void> setRemoteControl(bool on) async {
@@ -128,13 +144,21 @@ class CaptureService extends ChangeNotifier {
       }
     }
     if (png == null) return 'Could not render the photo';
+    Uint8List bytes = png;
+    if (radiometricJpeg) {
+      try {
+        bytes = await _withRadiometry(png, data);
+      } catch (e) {
+        debugPrint('[capture] radiometric embedding failed, saving png: $e');
+      }
+    }
     try {
       if (!await Gal.hasAccess(toAlbum: true) &&
           !await Gal.requestAccess(toAlbum: true)) {
         return 'No permission to save to the gallery';
       }
       await Gal.putImageBytes(
-        png,
+        bytes,
         album: kAlbum,
         name: 'thermal_${_fileStamp(data.timestamp)}',
       );
@@ -142,6 +166,53 @@ class CaptureService extends ChangeNotifier {
     } catch (e) {
       return 'Photo failed: $e';
     }
+  }
+
+  /// Converts the rendered PNG to a JPEG carrying the frame's temperatures
+  /// in FLIR format. Throws when the frame or its model is unavailable; the
+  /// caller then saves the plain PNG instead.
+  Future<Uint8List> _withRadiometry(Uint8List png, SceneData data) async {
+    final Int16List? grid = controller.temperatureGrid();
+    final T2sFrame? frame = controller.frame;
+    if (grid == null || frame == null) {
+      throw StateError('no radiometric frame');
+    }
+    final img.Image? picture = img.decodePng(png);
+    if (picture == null) throw StateError('could not decode rendered photo');
+    final Uint8List jpeg = Uint8List.fromList(
+      img.encodeJpg(picture, quality: 92),
+    );
+
+    final ({Int16List grid, int width, int height}) oriented = orientGrid(
+      grid,
+      frame.width,
+      frame.height,
+      data.quarterTurns,
+      data.mirror,
+    );
+    final T2sMetadata? meta = frame.meta;
+    final bool high = controller.settings.range == MeasurementRange.high;
+    final FlirPhotoInfo info = FlirPhotoInfo(
+      model: controller.cameraName.isEmpty
+          ? 'thermaLab'
+          : controller.cameraName,
+      serial: meta?.serialNumber ?? '',
+      software: 'thermaLab',
+      emissivity: meta?.emissivity ?? 1.0,
+      reflectedK: (meta?.reflectedTemp ?? 23) + 273.15,
+      atmK: (meta?.airTemp ?? 23) + 273.15,
+      humidity: meta?.humidity ?? 0.5,
+      rangeMinK: (high ? 0 : -20) + 273.15,
+      rangeMaxK: (high ? 550 : 150) + 273.15,
+    );
+    final Uint16List signal = flirSignalForGrid(oriented.grid, info);
+    final Uint8List fff = buildFffBlob(
+      signal: signal,
+      width: oriented.width,
+      height: oriented.height,
+      info: info,
+    );
+    return insertFlirSegments(jpeg, buildFlirSegments(fff));
   }
 
   // ---------------------------------------------------------------------

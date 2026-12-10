@@ -207,6 +207,16 @@ class SettingsPage extends StatelessWidget {
                 onTap: overlay.camera.resetCalibration,
               ),
             ],
+            const _Section('Photos'),
+            SwitchListTile(
+              title: const Text('Radiometric photos'),
+              subtitle: const Text(
+                'Saves JPEGs carrying the measured temperatures in the FLIR '
+                'format, readable by tools such as SousVision and ExifTool.',
+              ),
+              value: capture.radiometricJpeg,
+              onChanged: capture.setRadiometricJpeg,
+            ),
             const _Section('Temperature log'),
             SwitchListTile(
               title: const Text('CSV logging'),
