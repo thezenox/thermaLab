@@ -24,12 +24,9 @@ const List<KnownCamera> kKnownCameras = <KnownCamera>[
     CameraFamily.xtherm,
     revision: HardwareRevision.v2,
   ),
-  KnownCamera(
-    '1514:0001',
-    'InfiRay T2S+ V2',
-    CameraFamily.xtherm,
-    revision: HardwareRevision.v2,
-  ),
+  // This ID is used by T2S+ V2 units and, among others, by the HTI HT-301,
+  // which behaves like a V1 unit; let the noise check decide the revision.
+  KnownCamera('1514:0001', 'InfiRay T2S+ V2', CameraFamily.xtherm),
   KnownCamera(
     '3474:6002',
     'Xtherm II T2S+',
@@ -45,6 +42,23 @@ KnownCamera? knownCamera(String usbId) {
     if (c.usbId == usbId) return c;
   }
   return null;
+}
+
+/// Display name for a device: the catalogue name, plus the USB product
+/// string when it adds information. Several cameras share one USB id (for
+/// example 1514:0001 is sold as an InfiRay T2S+ V2 and as the HTI HT-301),
+/// and only the product string tells them apart.
+String cameraLabel(
+  KnownCamera? known, {
+  required String fallback,
+  required String productName,
+}) {
+  final String base = known?.name ?? fallback;
+  final String product = productName.trim();
+  if (product.isEmpty || base.toLowerCase().contains(product.toLowerCase())) {
+    return base;
+  }
+  return '$base ($product)';
 }
 
 /// A video mode as offered by the camera (format name, size).

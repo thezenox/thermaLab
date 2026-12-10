@@ -185,7 +185,12 @@ class T2sMetadata {
       cal05: f32(calBlock + 11),
       firmwareVersion: ascii(calBlock + 24, 8),
       serialNumber: ascii(calBlock + 32, 3),
-      shutterFixRaw: u16(metaStart + stride * 2 + 47),
+      // The V2 shutter-fix word sits beyond the metadata rows on 384-wide
+      // streams (e.g. the HTI HT-301) that only carry four rows; treat it
+      // as absent there.
+      shutterFixRaw: metaStart + stride * 2 + 47 < words.length
+          ? u16(metaStart + stride * 2 + 47)
+          : 0,
       correction: f32(userArea),
       reflectedTemp: f32(userArea + 2),
       airTemp: f32(userArea + 4),

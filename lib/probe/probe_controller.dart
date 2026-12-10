@@ -524,12 +524,20 @@ class ProbeController extends ChangeNotifier {
         settings = settings.copyWith(revision: HardwareRevision.v1);
         _revisionPending = false;
         _correctionAttempted = true;
-        cameraName = known?.name ?? 'Tiny1-C thermal camera';
+        cameraName = cameraLabel(
+          known,
+          fallback: 'Tiny1-C thermal camera',
+          productName: target.productName,
+        );
       } else {
         final HardwareRevision? rev = known?.revision;
         _revisionPending = rev == null;
         if (rev != null) settings = settings.copyWith(revision: rev);
-        cameraName = known?.name ?? 'Xtherm thermal camera';
+        cameraName = cameraLabel(
+          known,
+          fallback: 'Xtherm thermal camera',
+          productName: target.productName,
+        );
       }
       log('Starting ${mode!.label}');
       final UvcPreviewStartResult result = await _camera.startPreview(
