@@ -132,9 +132,13 @@ class CameraConnection {
     mode = modes[choice.modeIndex];
     family = choice.family;
     _log('Protocol ${family.name}: ${choice.reason}');
-    cameraName = family == CameraFamily.tiny1c
-        ? known?.name ?? 'Tiny1-C thermal camera'
-        : known?.name ?? 'Xtherm thermal camera';
+    cameraName = cameraLabel(
+      known,
+      fallback: family == CameraFamily.tiny1c
+          ? 'Tiny1-C thermal camera'
+          : 'Xtherm thermal camera',
+      productName: target.productName,
+    );
     return choice;
   }
 

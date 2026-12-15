@@ -110,6 +110,36 @@ void main() {
       expect(knownCamera('04b4:0100')!.revision, HardwareRevision.v2);
     });
 
+    group('cameraLabel', () {
+      final KnownCamera shared = knownCamera('1514:0001')!;
+
+      test('adds the product string when it tells shared USB ids apart', () {
+        expect(
+          cameraLabel(
+            shared,
+            fallback: 'Xtherm thermal camera',
+            productName: 'T3-317-13',
+          ),
+          'InfiRay T2S+ V2 (T3-317-13)',
+        );
+      });
+
+      test('stays with the catalogue name when the string matches it', () {
+        expect(
+          cameraLabel(
+            shared,
+            fallback: 'Xtherm thermal camera',
+            productName: 'T2S+',
+          ),
+          'InfiRay T2S+ V2',
+        );
+        expect(
+          cameraLabel(null, fallback: 'Xtherm thermal camera', productName: ''),
+          'Xtherm thermal camera',
+        );
+      });
+    });
+
     test('ordinary webcams are rejected', () {
       expect(
         chooseStream(
