@@ -71,6 +71,7 @@ SceneData? buildScene(
     palette: c.palette,
     scaleLow: c.scaleLow,
     scaleHigh: c.scaleHigh,
+    temperatureUnit: c.temperatureUnit,
     markers: markers,
     timestamp: DateTime.now(),
     highlightedMarker: highlighted,

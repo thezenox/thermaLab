@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../render/palette.dart';
 import '../render/scene_layout.dart';
+import '../t2s/temperature_unit.dart';
 import 'frame_processor.dart';
 
 /// Display settings (how the picture and its overlays look) and their
@@ -33,6 +34,9 @@ class ViewSettings {
   bool fixedScale = false;
   double fixedMin = 15;
   double fixedMax = 40;
+
+  /// Unit temperatures are shown and exported in. Settings stay in °C.
+  TemperatureUnit temperatureUnit = TemperatureUnit.celsius;
 
   /// Which overlay elements are shown and where clock and scale sit.
   SceneLayout layout = const SceneLayout();
@@ -65,6 +69,11 @@ class ViewSettings {
     fixedScale = prefs.getBool('fixedScale') ?? false;
     fixedMin = prefs.getDouble('fixedMin') ?? 15;
     fixedMax = prefs.getDouble('fixedMax') ?? 40;
+    temperatureUnit = enumByName(
+      TemperatureUnit.values,
+      prefs.getString('temperatureUnit'),
+      TemperatureUnit.celsius,
+    );
     final String? layoutJson = prefs.getString('layout');
     final int? oldCorner = prefs.getInt('timestampCorner');
     layout = layoutJson != null
@@ -94,6 +103,7 @@ class ViewSettings {
     'fixedScale': fixedScale,
     'fixedMin': fixedMin,
     'fixedMax': fixedMax,
+    'temperatureUnit': temperatureUnit.name,
     'layout': layout.toJson(),
     'labelOutline': labelOutline,
     'autoShutter': autoShutter,
@@ -139,6 +149,13 @@ class ViewSettings {
         if (v == null) return;
         fixedMax = v;
         await prefs.setDouble('fixedMax', v);
+      case 'temperatureUnit':
+        temperatureUnit = enumByName(
+          TemperatureUnit.values,
+          value,
+          temperatureUnit,
+        );
+        await prefs.setString('temperatureUnit', temperatureUnit.name);
       case 'layout':
         if (value is! Map) return;
         await setLayout(
