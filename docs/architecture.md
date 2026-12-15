@@ -96,6 +96,7 @@ tested: they need neither Flutter nor USB. The rest needs the camera, since
 | `lib/capture/` | |
 | `capture_service.dart` | Photo, video (with optional microphone sound), stream, remote commands from the browser; method channel `t2s_thermal/video`, which also asks for the microphone permission, only when the user switches sound on |
 | `csv_logger.dart` | CSV temperature log |
+| `flir_fff.dart` | radiometric JPEG writer (FLIR FFF data in APP1 segments) |
 | `live_server.dart` | HTTP and WebSocket server, see [web-protocol.md](web-protocol.md) |
 | `lib/overlay/` | Phone-camera overlay (edges or blend, automatic alignment), switched off in `overlay_feature.dart`: too slow, and with the cameras ~10 cm apart and no depth data one calibration fits one distance only. `visible_camera.dart` (phone camera), `alignment.dart` (image matching), `overlay_engine.dart` (calibration and tracking) |
 | `assets/web/index.html` | Browser viewer, one file, no external resources |
