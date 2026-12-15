@@ -1,7 +1,9 @@
 package io.github.thezenox.thermalab
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Bitmap
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaCodec
@@ -23,16 +25,19 @@ import java.nio.ByteBuffer
  * stamps its samples on the same monotonic clock, so both tracks line up.
  */
 class VideoEncoder(
+    context: Context,
     private val path: String,
     private val width: Int,
     private val height: Int,
     fps: Int,
     withAudio: Boolean,
+    audioDevice: AudioDeviceInfo?,
 ) {
     private val codec: MediaCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
     private val surface: Surface
     private val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    private val audio: AudioTrackEncoder? = if (withAudio) AudioTrackEncoder.create() else null
+    private val audio: AudioTrackEncoder? =
+        if (withAudio) AudioTrackEncoder.create(context, audioDevice) else null
     private val muxer = SyncedMuxer(path, if (audio != null) 2 else 1)
     private val drainThread: Thread
     @Volatile private var finished = false
@@ -209,6 +214,7 @@ private class SyncedMuxer(path: String, private var trackCount: Int) {
 private class AudioTrackEncoder private constructor(
     private val record: AudioRecord,
     private val codec: MediaCodec,
+    private val undoRouting: () -> Unit,
 ) {
     @Volatile private var stopping = false
     private var thread: Thread? = null
@@ -226,6 +232,7 @@ private class AudioTrackEncoder private constructor(
         record.release()
         try { codec.stop() } catch (e: Exception) { Log.w(VideoEncoder.TAG, "audio codec stop", e) }
         codec.release()
+        undoRouting()
     }
 
     private fun loop(muxer: SyncedMuxer) {
@@ -283,21 +290,31 @@ private class AudioTrackEncoder private constructor(
         private const val SAMPLE_RATE = 44_100
         private const val BYTES_PER_FRAME = 2 // 16-bit mono
 
-        /** Null when the microphone or the encoder cannot be opened. */
+        /**
+         * Null when the microphone or the encoder cannot be opened. [device]
+         * picks a microphone (null: the phone's default); Bluetooth ones are
+         * routed as a call device while recording.
+         */
         @SuppressLint("MissingPermission") // checked by MainActivity
-        fun create(): AudioTrackEncoder? {
+        fun create(context: Context, device: AudioDeviceInfo?): AudioTrackEncoder? {
             var record: AudioRecord? = null
+            val bluetooth = device != null && AudioInputs.isBluetooth(device)
+            val undoRouting = if (bluetooth) AudioInputs.routeTo(context, device!!) else ({})
             return try {
                 val min = AudioRecord.getMinBufferSize(
                     SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 record = AudioRecord(
-                    MediaRecorder.AudioSource.CAMCORDER, SAMPLE_RATE,
+                    if (bluetooth) MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                    else MediaRecorder.AudioSource.CAMCORDER,
+                    SAMPLE_RATE,
                     AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
                     maxOf(min, 8192) * 2)
                 if (record.state != AudioRecord.STATE_INITIALIZED) {
                     record.release()
+                    undoRouting()
                     return null
                 }
+                if (device != null) record.preferredDevice = device
                 val format = MediaFormat.createAudioFormat(
                     MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, 1).apply {
                     setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
@@ -306,10 +323,11 @@ private class AudioTrackEncoder private constructor(
                 }
                 val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                AudioTrackEncoder(record, codec)
+                AudioTrackEncoder(record, codec, undoRouting)
             } catch (e: Exception) {
                 Log.w(VideoEncoder.TAG, "no microphone", e)
                 record?.release()
+                undoRouting()
                 null
             }
         }

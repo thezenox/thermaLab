@@ -191,6 +191,7 @@ class SettingsPage extends StatelessWidget {
                 }
               },
             ),
+            if (capture.recordAudio) _MicrophoneChoice(capture: capture),
             const _Section('Temperature log'),
             SwitchListTile(
               title: const Text('CSV logging'),
@@ -469,6 +470,77 @@ class _Section extends StatelessWidget {
           fontWeight: FontWeight.w600,
           letterSpacing: 0.8,
         ),
+      ),
+    );
+  }
+}
+
+/// Dropdown of the connected microphones.
+class _MicrophoneChoice extends StatefulWidget {
+  const _MicrophoneChoice({required this.capture});
+
+  final CaptureService capture;
+
+  @override
+  State<_MicrophoneChoice> createState() => _MicrophoneChoiceState();
+}
+
+class _MicrophoneChoiceState extends State<_MicrophoneChoice> {
+  List<AudioInput>? _inputs;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    try {
+      final List<AudioInput> inputs = await widget.capture.audioInputs();
+      if (mounted) setState(() => _inputs = inputs);
+    } catch (e) {
+      debugPrint('[settings] microphone list failed: $e');
+      if (mounted) setState(() => _inputs = const <AudioInput>[]);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final CaptureService capture = widget.capture;
+    final List<AudioInput> inputs = _inputs ?? const <AudioInput>[];
+    // A saved microphone that is not connected right now stays selected,
+    // so a Bluetooth headset is used again once it is back.
+    final bool savedMissing =
+        capture.audioInput != null &&
+        _inputs != null &&
+        !inputs.any((AudioInput i) => i.key == capture.audioInput);
+    return ListTile(
+      title: const Text('Microphone'),
+      subtitle: DropdownButton<String?>(
+        isExpanded: true,
+        value: capture.audioInput,
+        items: <DropdownMenuItem<String?>>[
+          const DropdownMenuItem<String?>(child: Text('Phone default')),
+          for (final AudioInput i in inputs)
+            DropdownMenuItem<String?>(
+              value: i.key,
+              child: Text(i.label, overflow: TextOverflow.ellipsis),
+            ),
+          if (savedMissing)
+            DropdownMenuItem<String?>(
+              value: capture.audioInput,
+              child: Text(
+                '${capture.audioInput!.split('|').last} (not connected)',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+        ],
+        onChanged: capture.setAudioInput,
+      ),
+      trailing: IconButton(
+        tooltip: 'Search again',
+        icon: const Icon(Icons.refresh),
+        onPressed: _reload,
       ),
     );
   }

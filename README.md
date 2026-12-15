@@ -211,7 +211,11 @@ preview line shows the resulting name. The **?** button lists all placeholders:
 - **Shutter**: automatic shutter, lens shading correction, *Measure lens
   shading*
 - **Video**: record sound (same switch as the microphone button on the main
-  screen)
+  screen) and which **microphone**: the phone's default, the built-in one or
+  a connected wired, USB or Bluetooth headset. A chosen Bluetooth headset that
+  is switched off stays selected and is used again once it is back. While
+  recording, a Bluetooth headset runs in its call profile: lower sound quality,
+  and music through it pauses.
 - **Temperature log**: CSV logging and interval
 - **Live stream**: stream on/off, remote control, frame rate, address
 - **Advanced → Diagnostics**: raw sensor data, model options, manual

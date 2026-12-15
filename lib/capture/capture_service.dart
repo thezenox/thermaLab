@@ -60,6 +60,9 @@ class CaptureService extends ChangeNotifier {
   /// Whether the running recording has sound.
   bool recordingAudio = false;
 
+  /// Key of the chosen microphone, or null for the phone's default.
+  String? audioInput;
+
   Duration get recordingDuration => _recordStart == null
       ? Duration.zero
       : DateTime.now().difference(_recordStart!);
@@ -91,6 +94,7 @@ class CaptureService extends ChangeNotifier {
     remoteControl = prefs.getBool('remoteControl') ?? false;
     streamFps = prefs.getInt('streamFps') ?? 15;
     recordAudio = prefs.getBool('recordAudio') ?? false;
+    audioInput = prefs.getString('audioInput');
     radiometricJpeg = prefs.getBool('radiometricJpeg') ?? false;
     notifyListeners();
     if (prefs.getBool('streaming') ?? false) await setStreaming(true);
@@ -122,6 +126,30 @@ class CaptureService extends ChangeNotifier {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     await prefs.setBool('recordAudio', on);
     return null;
+  }
+
+  /// Microphones the phone offers right now.
+  Future<List<AudioInput>> audioInputs() async {
+    final List<Object?>? list = await _video.invokeListMethod<Object?>(
+      'audioInputs',
+    );
+    return <AudioInput>[
+      for (final Object? e in list ?? const <Object?>[])
+        AudioInput.fromMap(
+          (e! as Map<Object?, Object?>).cast<String, Object?>(),
+        ),
+    ];
+  }
+
+  Future<void> setAudioInput(String? key) async {
+    audioInput = key;
+    notifyListeners();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    if (key == null) {
+      await prefs.remove('audioInput');
+    } else {
+      await prefs.setString('audioInput', key);
+    }
   }
 
   Future<bool> _micPermission() async {
@@ -265,12 +293,13 @@ class CaptureService extends ChangeNotifier {
       _videoSize = _outputSize(data);
       _videoPath = '${dir.path}/thermal_${_fileStamp(DateTime.now())}.mp4';
       recordingAudio =
-          await _video.invokeMethod<bool>('start', <String, Object>{
+          await _video.invokeMethod<bool>('start', <String, Object?>{
             'path': _videoPath!,
             'width': _videoSize.width.round(),
             'height': _videoSize.height.round(),
             'fps': 15,
             'audio': audio,
+            'audioDevice': audioInput,
           }) ??
           false;
       _recordStart = DateTime.now();
@@ -535,4 +564,30 @@ class CaptureService extends ChangeNotifier {
     if (recording) unawaited(stopRecording());
     super.dispose();
   }
+}
+
+/// A microphone as reported by Android.
+class AudioInput {
+  const AudioInput({required this.key, required this.type, required this.name});
+
+  factory AudioInput.fromMap(Map<String, Object?> m) => AudioInput(
+    key: m['key']! as String,
+    type: m['type']! as String,
+    name: m['name']! as String,
+  );
+
+  final String key;
+
+  /// builtin, wired, usb, bluetooth or ble.
+  final String type;
+  final String name;
+
+  String get label => switch (type) {
+    'builtin' => 'Built-in microphone',
+    'wired' => 'Headset (wired): $name',
+    'usb' => 'USB: $name',
+    'bluetooth' => 'Bluetooth: $name',
+    'ble' => 'Bluetooth LE: $name',
+    _ => name,
+  };
 }

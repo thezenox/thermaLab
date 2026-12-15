@@ -27,14 +27,17 @@ class MainActivity : FlutterActivity() {
                         "start" -> {
                             encoder?.finish()
                             encoder = VideoEncoder(
+                                this,
                                 call.argument<String>("path")!!,
                                 call.argument<Int>("width")!!,
                                 call.argument<Int>("height")!!,
                                 call.argument<Int>("fps") ?: 15,
                                 call.argument<Boolean>("audio") == true && hasMic(),
+                                AudioInputs.find(this, call.argument<String>("audioDevice")),
                             )
                             result.success(encoder!!.hasAudio)
                         }
+                        "audioInputs" -> result.success(AudioInputs.describe(this))
                         "micPermission" -> {
                             // Asked only when the user switches sound on.
                             if (hasMic()) {
