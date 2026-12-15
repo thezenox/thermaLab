@@ -111,10 +111,15 @@ The gear with the pencil at the top right opens a panel above the image. Every
 change shows live:
 
 - **Show**: clock, colour bar, centre, max and min marker on or off
-- **Image**: rotate in 90° steps, mirror, colour palette
-- **View**: turn the whole display (image, colour bar, clock and markers
-  together) for holding the phone in landscape. Photos, videos and the browser
-  get the picture in this reading direction.
+- **Orientation**:
+  - **Rotate UI** turns the whole display (image, colour bar, clock and
+    markers together) in 90° steps, for holding the phone in landscape.
+    Photos, videos and the browser keep the normal reading direction.
+  - **Rotate image** turns only the thermal image in 90° steps; colour bar,
+    clock and labels stay upright.
+  - **Mirror** steps through left-right, top-bottom and off; the button shows
+    the current state.
+- **Palette**: colour palette
 - **Label outline**: shadow, normal or thick outline around marker labels
 
 While the panel is open, drag the clock or the colour bar in the image to move

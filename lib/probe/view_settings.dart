@@ -52,8 +52,16 @@ class ViewSettings {
   /// Apply the lens shading correction, if one was measured.
   bool flatFieldEnabled = true;
 
-  /// Flip the thermal image horizontally (after rotation).
-  bool mirror = false;
+  /// Mirroring of the thermal image on screen (after rotation):
+  /// 0 off, 1 left-right, 2 top-bottom.
+  int mirrorMode = 0;
+
+  /// Whether the image is mirrored at all.
+  bool get mirror => mirrorMode != 0;
+
+  /// Quarter turns the renderer applies. A top-bottom flip equals a
+  /// left-right flip plus half a turn, so the renderer only needs one flip.
+  int get imageTurns => (quarterTurns + (mirrorMode == 2 ? 2 : 0)) % 4;
 
   ScaleOptions get scale => (
     fixedScale: fixedScale,
@@ -82,7 +90,9 @@ class ViewSettings {
               ? SceneLayout.fromTimestampCorner(oldCorner)
               : const SceneLayout());
     labelOutline = prefs.getInt('labelOutline') ?? 1;
-    mirror = prefs.getBool('mirror') ?? false;
+    mirrorMode =
+        prefs.getInt('mirrorMode') ??
+        ((prefs.getBool('mirror') ?? false) ? 1 : 0);
     viewTurns = prefs.getInt('viewTurns') ?? 0;
     flatFieldEnabled = prefs.getBool('flatFieldEnabled') ?? true;
     final String? paletteName = prefs.getString('palette');
@@ -108,6 +118,7 @@ class ViewSettings {
     'labelOutline': labelOutline,
     'autoShutter': autoShutter,
     'mirror': mirror,
+    'mirrorMode': mirrorMode,
     'flatField': flatFieldEnabled,
     'flatFieldCalibrated': flatFieldCalibrated,
   };
@@ -181,8 +192,13 @@ class ViewSettings {
         await prefs.setInt('viewTurns', viewTurns);
       case 'mirror':
         if (value is! bool) return;
-        mirror = value;
-        await prefs.setBool('mirror', value);
+        mirrorMode = value ? 1 : 0;
+        await prefs.setInt('mirrorMode', mirrorMode);
+      case 'mirrorMode':
+        final int? v = asInt();
+        if (v == null) return;
+        mirrorMode = v % 3;
+        await prefs.setInt('mirrorMode', mirrorMode);
       default:
         return;
     }

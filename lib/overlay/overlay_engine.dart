@@ -32,7 +32,7 @@ class OverlayEngine {
     final f = controller.frame;
     final Uint16List? counts = controller.processedCounts;
     if (f == null || counts == null) return null;
-    final int turns = controller.quarterTurns;
+    final int turns = controller.imageTurns;
     final bool odd = turns.isOdd;
     final int w = odd ? f.height : f.width;
     final int h = odd ? f.width : f.height;

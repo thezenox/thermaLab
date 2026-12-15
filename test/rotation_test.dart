@@ -29,4 +29,23 @@ void main() {
       }
     }
   });
+
+  test('a left-right flip with half a turn more is a top-bottom flip', () {
+    for (int turns = 0; turns < 4; turns++) {
+      for (final (double, double) p in <(double, double)>[
+        (0.1, 0.2),
+        (0.9, 0.3),
+      ]) {
+        final (double a, double b) = sensorToDisplay(p.$1, p.$2, turns);
+        final (double fa, double fb) = sensorToDisplay(
+          p.$1,
+          p.$2,
+          turns + 2,
+          mirror: true,
+        );
+        expect(fa, closeTo(a, 1e-12), reason: 'turns $turns');
+        expect(fb, closeTo(1 - b, 1e-12), reason: 'turns $turns');
+      }
+    }
+  });
 }

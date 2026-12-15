@@ -96,20 +96,36 @@ class EditPanel extends StatelessWidget {
             ],
           ),
           _Section(
-            title: 'Image',
+            title: 'Orientation',
             children: <Widget>[
               _Toggle(
+                icon: Icons.screen_rotation_alt,
+                label: 'Rotate UI ${c.viewTurns * 90}°',
+                on: c.viewTurns != 0,
+                onTap: () => c.applySetting('viewTurns', c.viewTurns + 1),
+              ),
+              _Toggle(
                 icon: Icons.rotate_90_degrees_cw,
-                label: '${c.quarterTurns * 90}°',
+                label: 'Rotate image ${c.quarterTurns * 90}°',
                 on: false,
                 onTap: () => c.applySetting('quarterTurns', c.quarterTurns + 1),
               ),
               _Toggle(
                 icon: Icons.flip,
-                label: 'Mirror',
+                iconTurns: c.mirrorMode == 2 ? 1 : 0,
+                label: switch (c.mirrorMode) {
+                  1 => 'Mirror: left-right',
+                  2 => 'Mirror: top-bottom',
+                  _ => 'Mirror: off',
+                },
                 on: c.mirror,
-                onTap: () => c.applySetting('mirror', !c.mirror),
+                onTap: () => c.applySetting('mirrorMode', c.mirrorMode + 1),
               ),
+            ],
+          ),
+          _Section(
+            title: 'Palette',
+            children: <Widget>[
               for (final Palette p in Palette.all)
                 _Toggle(
                   swatch: p,
@@ -117,17 +133,6 @@ class EditPanel extends StatelessWidget {
                   on: c.palette == p,
                   onTap: () => c.setPalette(p),
                 ),
-            ],
-          ),
-          _Section(
-            title: 'View',
-            children: <Widget>[
-              _Toggle(
-                icon: Icons.screen_rotation_alt,
-                label: 'Turn display ${c.viewTurns * 90}°',
-                on: false,
-                onTap: () => c.applySetting('viewTurns', c.viewTurns + 1),
-              ),
             ],
           ),
           _Section(
@@ -188,6 +193,7 @@ class _Toggle extends StatelessWidget {
     required this.on,
     required this.onTap,
     this.icon,
+    this.iconTurns = 0,
     this.swatch,
   });
 
@@ -195,6 +201,9 @@ class _Toggle extends StatelessWidget {
   final bool on;
   final VoidCallback onTap;
   final IconData? icon;
+
+  /// Quarter turns of the icon, e.g. to show a vertical flip.
+  final int iconTurns;
   final Palette? swatch;
 
   @override
@@ -215,7 +224,10 @@ class _Toggle extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               if (icon != null) ...<Widget>[
-                Icon(icon, size: 16, color: fg),
+                RotatedBox(
+                  quarterTurns: iconTurns,
+                  child: Icon(icon, size: 16, color: fg),
+                ),
                 const SizedBox(width: 6),
               ],
               if (swatch != null) ...<Widget>[

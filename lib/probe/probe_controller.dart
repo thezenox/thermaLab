@@ -273,6 +273,8 @@ class ProbeController extends ChangeNotifier {
   int get labelOutline => _view.labelOutline;
   bool get flatFieldEnabled => _view.flatFieldEnabled;
   bool get mirror => _view.mirror;
+  int get mirrorMode => _view.mirrorMode;
+  int get imageTurns => _view.imageTurns;
 
   Future<void> loadPreferences() async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();

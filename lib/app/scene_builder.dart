@@ -67,7 +67,7 @@ SceneData? buildScene(
     image: image,
     sensorWidth: f.width,
     sensorHeight: f.height,
-    quarterTurns: c.quarterTurns,
+    quarterTurns: c.imageTurns,
     palette: c.palette,
     scaleLow: c.scaleLow,
     scaleHigh: c.scaleHigh,
