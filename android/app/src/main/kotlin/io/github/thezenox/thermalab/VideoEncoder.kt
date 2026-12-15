@@ -2,27 +2,33 @@ package io.github.thezenox.thermalab
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Bitmap
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
+import android.media.Image
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.media.MediaRecorder
 import android.util.Log
-import android.view.Surface
 import java.nio.ByteBuffer
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Encodes RGBA frames handed over from Flutter into an H.264 MP4 file, with
  * an optional AAC microphone track.
  *
- * Frames are drawn onto the encoder's input surface; a background thread
- * drains the encoder into the muxer. Timestamps come from the frame calls,
- * so a variable frame rate is recorded as it happened. The audio thread
- * stamps its samples on the same monotonic clock, so both tracks line up.
+ * Frames are converted to YUV on the CPU and queued as input buffers; a
+ * background thread drains the encoder into the muxer. (Drawing onto the
+ * encoder's input surface instead let some MediaTek encoders read a buffer
+ * before the GPU had filled it, which put garbage frames into the film.)
+ * The conversion runs on its own thread. Timestamps are the times the
+ * frames were captured, so a variable frame rate is recorded as it
+ * happened; they are anchored to the monotonic clock the audio thread
+ * stamps its samples with, so both tracks line up.
  */
 class VideoEncoder(
     context: Context,
@@ -34,55 +40,144 @@ class VideoEncoder(
     audioDevice: AudioDeviceInfo?,
 ) {
     private val codec: MediaCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-    private val surface: Surface
-    private val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     private val audio: AudioTrackEncoder? =
         if (withAudio) AudioTrackEncoder.create(context, audioDevice) else null
     private val muxer = SyncedMuxer(path, if (audio != null) 2 else 1)
     private val drainThread: Thread
     @Volatile private var finished = false
+    private val frameThread = Executors.newSingleThreadExecutor { Thread(it, "t2s-video-frames") }
+    private val queuedFrames = AtomicInteger(0)
+    private var firstFrameUs = -1L
+    private var anchorUs = 0L
+    private var lastPtsUs = -1L
 
     /** Whether the file gets a sound track (false if the microphone failed). */
     val hasAudio: Boolean get() = audio != null
 
     init {
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+            setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT601_NTSC)
+            setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+            setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
             setInteger(MediaFormat.KEY_BIT_RATE, width * height * 6)
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
         codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        surface = codec.createInputSurface()
         codec.start()
         drainThread = Thread({ drain() }, "t2s-video-drain").apply { start() }
         audio?.start(muxer)
     }
 
-    /** Draws one RGBA frame (width * height * 4 bytes). */
-    fun addFrame(rgba: ByteArray) {
-        if (finished) return
-        bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
-        val canvas = surface.lockHardwareCanvas()
-        try {
-            canvas.drawBitmap(bitmap, 0f, 0f, null)
-        } finally {
-            surface.unlockCanvasAndPost(canvas)
+    /**
+     * Queues one RGBA frame (width * height * 4 bytes) captured at [frameUs]
+     * on the caller's clock. Returns at once; a frame is dropped if two are
+     * still waiting.
+     */
+    fun addFrame(rgba: ByteArray, frameUs: Long) {
+        if (finished || rgba.size < width * height * 4) return
+        if (firstFrameUs < 0) {
+            firstFrameUs = frameUs
+            anchorUs = System.nanoTime() / 1000
+        }
+        val ptsUs = anchorUs + (frameUs - firstFrameUs)
+        if (ptsUs <= lastPtsUs) return // the muxer needs rising timestamps
+        if (queuedFrames.get() >= 2) {
+            Log.w(TAG, "encoder behind, frame dropped")
+            return
+        }
+        lastPtsUs = ptsUs
+        queuedFrames.incrementAndGet()
+        frameThread.execute {
+            try {
+                encodeFrame(rgba, ptsUs)
+            } catch (e: Exception) {
+                Log.w(TAG, "video frame", e)
+            } finally {
+                queuedFrames.decrementAndGet()
+            }
+        }
+    }
+
+    private fun encodeFrame(rgba: ByteArray, ptsUs: Long) {
+        val index = codec.dequeueInputBuffer(50_000)
+        if (index < 0) {
+            Log.w(TAG, "encoder busy, frame dropped")
+            return
+        }
+        val image = codec.getInputImage(index)
+        if (image == null) {
+            codec.queueInputBuffer(index, 0, 0, ptsUs, 0)
+            return
+        }
+        rgbaToYuv(rgba, image)
+        val size = codec.getInputBuffer(index)?.capacity() ?: 0
+        codec.queueInputBuffer(index, 0, size, ptsUs, 0)
+    }
+
+    /** BT.601 limited range, chroma averaged over 2x2 pixels. */
+    private fun rgbaToYuv(rgba: ByteArray, image: Image) {
+        val yPlane = image.planes[0]
+        val uPlane = image.planes[1]
+        val vPlane = image.planes[2]
+        val yBuf = yPlane.buffer
+        val uBuf = uPlane.buffer
+        val vBuf = vPlane.buffer
+        val yRow = yPlane.rowStride
+        val yPix = yPlane.pixelStride
+        val cRow = uPlane.rowStride
+        val cPix = uPlane.pixelStride
+        val vRow = vPlane.rowStride
+        val vPix = vPlane.pixelStride
+        for (y in 0 until height) {
+            var i = y * width * 4
+            var o = y * yRow
+            for (x in 0 until width) {
+                val r = rgba[i].toInt() and 0xff
+                val g = rgba[i + 1].toInt() and 0xff
+                val b = rgba[i + 2].toInt() and 0xff
+                yBuf.put(o, (((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).toByte())
+                i += 4
+                o += yPix
+            }
+        }
+        for (cy in 0 until height / 2) {
+            for (cx in 0 until width / 2) {
+                val i0 = ((cy * 2) * width + cx * 2) * 4
+                val i1 = i0 + width * 4
+                val r = (rgba[i0].toInt() and 0xff) + (rgba[i0 + 4].toInt() and 0xff) +
+                    (rgba[i1].toInt() and 0xff) + (rgba[i1 + 4].toInt() and 0xff)
+                val g = (rgba[i0 + 1].toInt() and 0xff) + (rgba[i0 + 5].toInt() and 0xff) +
+                    (rgba[i1 + 1].toInt() and 0xff) + (rgba[i1 + 5].toInt() and 0xff)
+                val b = (rgba[i0 + 2].toInt() and 0xff) + (rgba[i0 + 6].toInt() and 0xff) +
+                    (rgba[i1 + 2].toInt() and 0xff) + (rgba[i1 + 6].toInt() and 0xff)
+                // Sums of four pixels: shift by 2 more than for one pixel.
+                val u = ((-38 * r - 74 * g + 112 * b + 512) shr 10) + 128
+                val v = ((112 * r - 94 * g - 18 * b + 512) shr 10) + 128
+                uBuf.put(cy * cRow + cx * cPix, u.toByte())
+                vBuf.put(cy * vRow + cx * vPix, v.toByte())
+            }
         }
     }
 
     /** Finishes the file. Blocks until the encoders have flushed. */
     fun finish(): String {
         if (!finished) {
-            codec.signalEndOfInputStream()
-            drainThread.join(5000)
             finished = true
+            frameThread.shutdown()
+            frameThread.awaitTermination(2, TimeUnit.SECONDS)
+            val index = codec.dequeueInputBuffer(500_000)
+            if (index >= 0) {
+                codec.queueInputBuffer(index, 0, 0, System.nanoTime() / 1000,
+                    MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            }
+            drainThread.join(5000)
             audio?.finish()
             try { codec.stop() } catch (e: Exception) { Log.w(TAG, "codec stop", e) }
             codec.release()
-            surface.release()
             muxer.finish()
-            bitmap.recycle()
         }
         return path
     }
@@ -101,9 +196,12 @@ class VideoEncoder(
                     muxer.addTrack(codec.outputFormat, video = true)
                 index >= 0 -> {
                     val buffer = codec.getOutputBuffer(index)
-                    if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
-                        info.size = 0
-                    }
+                    // Plain SPS/PPS: the muxer has them from the output format.
+                    // Some encoders hand them over together with the first
+                    // keyframe, which must not be thrown away.
+                    val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                    val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+                    if (config && !key) info.size = 0
                     if (info.size > 0 && buffer != null) {
                         muxer.write(video = true, buffer, info)
                     }
@@ -121,7 +219,8 @@ class VideoEncoder(
 
 /**
  * MediaMuxer that starts once every track has its format and holds back
- * samples until then. Sound recorded before the first video frame is
+ * samples until then. The picture starts at the first keyframe (frames
+ * before it cannot be decoded), and sound recorded before that frame is
  * dropped, so the film starts with picture and sound together.
  */
 private class SyncedMuxer(path: String, private var trackCount: Int) {
@@ -164,7 +263,10 @@ private class SyncedMuxer(path: String, private var trackCount: Int) {
     @Synchronized
     fun write(video: Boolean, buffer: ByteBuffer, info: MediaCodec.BufferInfo) {
         if (stopped) return
-        if (video && firstVideoUs < 0) firstVideoUs = info.presentationTimeUs
+        if (video && firstVideoUs < 0) {
+            if (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME == 0) return
+            firstVideoUs = info.presentationTimeUs
+        }
         if (!started || (!video && firstVideoUs < 0)) {
             // Keep a copy: the codec reuses its buffer.
             buffer.position(info.offset)

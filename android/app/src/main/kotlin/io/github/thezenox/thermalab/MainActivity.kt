@@ -49,7 +49,10 @@ class MainActivity : FlutterActivity() {
                             }
                         }
                         "frame" -> {
-                            encoder?.addFrame(call.arguments as ByteArray)
+                            encoder?.addFrame(
+                                call.argument<ByteArray>("rgba")!!,
+                                call.argument<Number>("us")!!.toLong(),
+                            )
                             result.success(null)
                         }
                         "stop" -> {

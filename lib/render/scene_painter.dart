@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -573,6 +574,9 @@ Future<ui.Image> renderScene(SceneData data, Size size) async {
   try {
     final ui.PictureRecorder recorder = ui.PictureRecorder();
     final Canvas canvas = Canvas(recorder);
+    // Opaque everywhere, also where the image does not reach the edges:
+    // renderSceneRgba relies on that to spot bad read-backs.
+    canvas.drawColor(const Color(0xFF000000), BlendMode.src);
     paintScene(
       canvas,
       size,
@@ -601,4 +605,43 @@ Future<ui.Image> renderScene(SceneData data, Size size) async {
     own.dispose();
     ownOverlay?.dispose();
   }
+}
+
+/// Renders [data] at [size] and reads the pixels back as RGBA.
+///
+/// Impeller on some GPUs (seen on a MediaTek Dimensity) now and then reads
+/// back unrelated GPU memory, such as its glyph atlas, instead of the
+/// picture. A rendered scene is fully opaque, so a read-back with any
+/// transparent pixel is thrown away and the scene rendered again. Null if
+/// every attempt failed.
+Future<Uint8List?> renderSceneRgba(
+  SceneData data,
+  Size size, {
+  int attempts = 3,
+}) async {
+  for (int i = 0; i < attempts; i++) {
+    final ui.Image image = await renderScene(data, size);
+    final ByteData? bytes;
+    try {
+      bytes = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    } finally {
+      image.dispose();
+    }
+    if (bytes == null) return null;
+    final Uint8List rgba = bytes.buffer.asUint8List(
+      bytes.offsetInBytes,
+      bytes.lengthInBytes,
+    );
+    if (isOpaque(rgba)) return rgba;
+    debugPrint('[render] read-back with transparent pixels, rendering again');
+  }
+  return null;
+}
+
+/// Whether every pixel of an RGBA buffer has full alpha.
+bool isOpaque(Uint8List rgba) {
+  for (int i = 3; i < rgba.length; i += 4) {
+    if (rgba[i] != 255) return false;
+  }
+  return true;
 }

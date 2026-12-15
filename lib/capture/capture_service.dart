@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -49,9 +49,15 @@ class CaptureService extends ChangeNotifier {
   DateTime? _recordStart;
   String? _videoPath;
   Size _videoSize = const Size(480, 640);
-  final Stopwatch _sinceVideoFrame = Stopwatch();
-  bool _videoFrameBusy = false;
-  static const Duration _videoFrameInterval = Duration(milliseconds: 66);
+  /// Runs from the start of a recording; stamps the video frames.
+  final Stopwatch _recordClock = Stopwatch();
+  /// Video frames being rendered. Two may overlap: one alone often takes
+  /// longer than the 40 ms between camera frames.
+  int _videoFramesInFlight = 0;
+  static const int _maxVideoFramesInFlight = 2;
+
+  /// The previous frame's hand-over, so frames reach the encoder in order.
+  Future<void> _lastVideoSend = Future<void>.value();
 
   /// Whether videos get a microphone sound track. The permission is asked
   /// for only when this is switched on.
@@ -189,16 +195,25 @@ class CaptureService extends ChangeNotifier {
     Uint8List? png;
     for (final double longSide in <double>[1280, 640]) {
       try {
-        final ui.Image img = await renderScene(
-          data,
-          _outputSize(data, longSide: longSide),
+        final Size size = _outputSize(data, longSide: longSide);
+        final Uint8List? rgba = await renderSceneRgba(data, size);
+        if (rgba == null) continue;
+        // Encoded here rather than by the engine: its PNG read-back has the
+        // same occasional garbage that renderSceneRgba filters out.
+        final int w = size.width.round();
+        final int h = size.height.round();
+        png = await Isolate.run(
+          () => img.encodePng(
+            img.Image.fromBytes(
+              width: w,
+              height: h,
+              bytes: rgba.buffer,
+              bytesOffset: rgba.offsetInBytes,
+              numChannels: 4,
+            ),
+          ),
         );
-        final ByteData? bytes = await img.toByteData(
-          format: ui.ImageByteFormat.png,
-        );
-        img.dispose();
-        png = bytes?.buffer.asUint8List();
-        if (png != null) break;
+        break;
       } catch (e) {
         debugPrint('[capture] photo render at $longSide failed: $e');
       }
@@ -297,13 +312,13 @@ class CaptureService extends ChangeNotifier {
             'path': _videoPath!,
             'width': _videoSize.width.round(),
             'height': _videoSize.height.round(),
-            'fps': 15,
+            'fps': 25,
             'audio': audio,
             'audioDevice': audioInput,
           }) ??
           false;
       _recordStart = DateTime.now();
-      _sinceVideoFrame
+      _recordClock
         ..reset()
         ..start();
       _recordTicker?.cancel();
@@ -372,13 +387,11 @@ class CaptureService extends ChangeNotifier {
   // ---------------------------------------------------------------------
 
   void _onFrame() {
-    if (recording &&
-        !_videoFrameBusy &&
-        _sinceVideoFrame.elapsed >= _videoFrameInterval) {
-      _sinceVideoFrame
-        ..reset()
-        ..start();
-      unawaited(_sendVideoFrame());
+    // Every camera frame goes into the video, stamped with the time it
+    // arrived, so the film moves like the preview. A frame is skipped only
+    // while the rendering falls behind.
+    if (recording && _videoFramesInFlight < _maxVideoFramesInFlight) {
+      unawaited(_sendVideoFrame(_recordClock.elapsedMicroseconds));
     }
     if (liveServer.hasViewers) {
       // Frame credit: the camera delivers 25 fps, so a plain minimum
@@ -397,23 +410,27 @@ class CaptureService extends ChangeNotifier {
     }
   }
 
-  Future<void> _sendVideoFrame() async {
+  Future<void> _sendVideoFrame(int timeUs) async {
     final SceneData? data = buildScene(controller, camera: camera);
     if (data == null) return;
-    _videoFrameBusy = true;
+    _videoFramesInFlight++;
+    final Future<void> previous = _lastVideoSend;
+    final Completer<void> sent = Completer<void>();
+    _lastVideoSend = sent.future;
     try {
-      final ui.Image img = await renderScene(data, _videoSize);
-      final ByteData? rgba = await img.toByteData(
-        format: ui.ImageByteFormat.rawRgba,
-      );
-      img.dispose();
+      final Uint8List? rgba = await renderSceneRgba(data, _videoSize);
+      await previous;
       if (rgba != null && recording) {
-        await _video.invokeMethod<void>('frame', rgba.buffer.asUint8List());
+        await _video.invokeMethod<void>('frame', <String, Object>{
+          'rgba': rgba,
+          'us': timeUs,
+        });
       }
     } catch (e) {
       debugPrint('[capture] video frame failed: $e');
     } finally {
-      _videoFrameBusy = false;
+      sent.complete();
+      _videoFramesInFlight--;
     }
   }
 
