@@ -3,7 +3,7 @@
 // Reverse-engineered by P2Pro-Viewer (https://github.com/LeoDJ/P2Pro-Viewer):
 // commands are vendor control transfers (request 0x45 out, 0x44 in, value
 // 0x78) addressed through wIndex; after each command the module is polled
-// until it reports ready.
+// until it reports ready. The shutter command is from InfiRay's SDK.
 
 import 'dart:typed_data';
 
@@ -21,6 +21,13 @@ typedef ControlTransfer = Uint8List Function({
 abstract final class Tiny1cCmd {
   static const int set = 0x4000;
   static const int propTpdParams = 0x8514;
+
+  /// Automatic shutter properties; parameter 0 switches it off (0) or on (1).
+  static const int propAutoShutter = 0x8214;
+
+  /// Short command: click the shutter and update the flat-field correction
+  /// (parameter 0).
+  static const int oocBUpdate = 0xC10D;
 }
 
 /// Parameters of [Tiny1cCmd.propTpdParams].
@@ -85,6 +92,31 @@ class Tiny1cCommands {
     );
     await _waitReady();
   }
+
+  /// "Short command write": command code plus one parameter byte, padded to
+  /// 8 bytes and written in a single transfer.
+  Future<void> shortWrite(int cmd, int param, {Duration? timeout}) async {
+    final ByteData d = ByteData(8)
+      ..setUint16(0, cmd, Endian.little)
+      ..setUint8(2, param);
+    transfer(
+      requestType: 0x41,
+      request: 0x45,
+      value: 0x78,
+      index: 0x1d00,
+      data: d.buffer.asUint8List(),
+    );
+    await _waitReady(timeout: timeout ?? const Duration(seconds: 2));
+  }
+
+  /// Clicks the shutter: the module closes it, recalibrates and opens it
+  /// again. The picture freezes for about half a second meanwhile.
+  Future<void> triggerShutter() =>
+      shortWrite(Tiny1cCmd.oocBUpdate, 0, timeout: const Duration(seconds: 3));
+
+  /// Lets the module click its shutter on its own (on by default).
+  Future<void> setAutoShutter(bool on) =>
+      longWrite(Tiny1cCmd.propAutoShutter | Tiny1cCmd.set, 0, on ? 1 : 0);
 
   /// High gain = normal range (about -20..150 °C), low gain = high range.
   Future<void> setHighGain(bool high) => longWrite(

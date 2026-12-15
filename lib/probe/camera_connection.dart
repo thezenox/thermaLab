@@ -49,9 +49,8 @@ class CameraConnection {
   /// Display name of the connected camera.
   String cameraName = '';
 
-  /// Whether the app can trigger the camera's shutter (Tiny1-C modules
-  /// calibrate on their own and offer no known command for it).
-  bool get canTriggerShutter => family == CameraFamily.xtherm;
+  /// Whether the app can trigger the camera's shutter.
+  bool get canTriggerShutter => true;
 
   /// Latest decoded frame.
   T2sFrame? frame;
@@ -160,13 +159,20 @@ class CameraConnection {
     return true;
   }
 
-  Future<void> setupTiny1c() async {
+  Future<void> setupTiny1c({required bool autoShutter}) async {
     try {
       await _tiny1c.setEmissivity(0.95);
       _log('Tiny1-C: emissivity 0.95');
+      await setTiny1cAutoShutter(autoShutter);
     } catch (e) {
       _log('Tiny1-C setup command failed: $e');
     }
+  }
+
+  /// Switches the module's own automatic shutter clicks.
+  Future<void> setTiny1cAutoShutter(bool on) async {
+    await _tiny1c.setAutoShutter(on);
+    _log('Tiny1-C: automatic shutter ${on ? 'on' : 'off'}');
   }
 
   void stopPolling() {
@@ -210,6 +216,10 @@ class CameraConnection {
   }
 
   void triggerShutter() => sendCommand(T2sCommand.shutter, 'shutter');
+
+  /// Clicks a Tiny1-C module's shutter; completes once the module reports
+  /// ready again.
+  Future<void> triggerTiny1cShutter() => _tiny1c.triggerShutter();
 
   void setRange(MeasurementRange range) {
     if (family == CameraFamily.tiny1c) {

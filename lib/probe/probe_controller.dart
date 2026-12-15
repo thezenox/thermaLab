@@ -364,7 +364,7 @@ class ProbeController extends ChangeNotifier {
       if (family == CameraFamily.xtherm) {
         sendCommand(T2sCommand.rawMode, 'raw mode');
       } else {
-        await _connection.setupTiny1c();
+        await _connection.setupTiny1c(autoShutter: autoShutter);
       }
     } catch (e) {
       status = 'Connect failed';

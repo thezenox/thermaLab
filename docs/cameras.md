@@ -39,12 +39,18 @@ protocol families. Code: `lib/t2s/`.
 
 - The camera offers a 256×384 YUY2 stream: the upper half is a ready-coloured
   picture, the lower half holds 16-bit temperatures, T(°C) = raw / 64 − 273.15.
-- The module runs its own shutter calibration; the app has no command to
-  trigger it, so the Shutter button is disabled.
-- Commands are vendor control transfers (request `0x45` out, `0x44` in, value
-  `0x78`, the command address in wIndex), followed by polling until the module
-  reports ready. The app uses them to set emissivity and to switch the gain
-  (high gain = normal range, low gain = high-temperature range).
+- Commands are vendor control transfers (request `0x45` out, `0x44` in, value `0x78`), then polling wIndex `0x200` until the module reports ready.
+  - Short command: 8 bytes to wIndex `0x1d00`: code (little-endian), one parameter byte, zeros.
+  - Long command: 8 bytes to wIndex `0x9d00`: code (little-endian), parameter (big-endian 16 bit), value (big-endian 32 bit); then 8 bytes to wIndex `0x1d08`. Setting a property adds `0x4000` to the code.
+
+  | Command | Meaning |
+  |---|---|
+  | long `0x8514`, parameter 3 | emissivity in 1/127 steps |
+  | long `0x8514`, parameter 5 | gain: 1 = high (normal range), 0 = low (high range) |
+  | short `0xc10d`, parameter 0 | click the shutter (flat-field correction) |
+  | long `0x8214`, parameter 0 | automatic shutter: 0 = off, 1 = on |
+
+- With the automatic shutter on, the module clicks about once a minute; the stream then repeats its last frame for 0.5–0.7 s.
 
 ## Both
 
